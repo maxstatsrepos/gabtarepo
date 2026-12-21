@@ -40,8 +40,9 @@ jobs:
         with:
           name: LaGaBta-windows
           path: release/*.exe
+          if-no-files-found: error
 
-    android:
+  android:
     needs: web
     runs-on: ubuntu-latest
     steps:
@@ -69,4 +70,4 @@ jobs:
         with:
           name: LaGaBta-android-debug
           path: android/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: errorls-version: 'latest'
+          if-no-files-found: error
