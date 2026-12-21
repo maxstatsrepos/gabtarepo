@@ -2,31 +2,55 @@ appId: cu.lagabta.pos
 productName: La GaBta
 directories:
   output: release
+  buildResources: build
+
 files:
   - dist/**/*
   - dist-electron/**/*
-  - node_modules/**/*
   - package.json
+  - build/icon.ico
+  - "!node_modules/@capacitor/**"
+  - "!node_modules/@capacitor-community/**"
+  - "!**/*.map"
+  - "!**/*.md"
+  - "!**/test/**"
+  - "!**/tests/**"
+
 asar: true
 asarUnpack:
   - node_modules/better-sqlite3/**/*
 npmRebuild: true
+compression: maximum
+electronLanguages:
+  - es
+  - en-US
 artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch:
         - x64
-        - arm64
+
 mac:
   target:
     - dmg
   category: public.app-category.business
+
 linux:
   target:
     - AppImage
   category: Office
+
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: La GaBta
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+
+publish: null
