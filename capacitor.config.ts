@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
-  appId: "cu.lagabta.pos",
-  appName: "La GaBta",
+  appId: "cu.lgaveta.pos",
+  appName: "L´GaVeta",
   webDir: "dist",
   server: {
     androidScheme: "https",
