@@ -1,5 +1,5 @@
-appId: cu.lagabta.pos
-productName: La GaBta
+appId: cu.lagaveta.pos
+productName: L´GaVeta
 directories:
   output: release
   buildResources: build
@@ -48,7 +48,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: La GaBta
+  shortcutName: L´GaVeta
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
   installerHeaderIcon: build/icon.ico
