@@ -275,30 +275,6 @@ function App() {
     };
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "F2") {
-        event.preventDefault();
-        setPage("pos");
-        window.setTimeout(() => searchRef.current?.focus(), 30);
-      }
-      if (event.key === "Escape") {
-        setMobileCartOpen(false);
-        if (modal && modal !== "owner") setModal(null);
-        else if (modal === "owner") {
-          setModal(null);
-          setOwnerAction(null);
-        }
-      }
-      if (event.key === "Enter" && page === "pos" && !modal && !(event.target instanceof HTMLInputElement)) {
-        event.preventDefault();
-        if (cartQuantity > 0) setModal("checkout");
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [modal, page, cartQuantity]);
-
   const activeProducts = useMemo(() => products.filter((product) => product.active && !product.deleted_at), [products]);
   const categories = useMemo(() => ["Todas", ...Array.from(new Set(activeProducts.map((product) => product.category))).sort()], [activeProducts]);
   const visiblePosProducts = useMemo(() => {
@@ -327,6 +303,30 @@ function App() {
   const lowStockCount = useMemo(() => activeProducts.filter((product) => product.stock <= product.min_stock).length, [activeProducts]);
   const latestClosedShift = useMemo(() => shifts.find((shift) => shift.status === "CLOSED"), [shifts]);
   const backupDue = Boolean(latestClosedShift && (!settings?.last_backup_at || settings.last_backup_at < (latestClosedShift.closed_at ?? 0)));
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "F2") {
+        event.preventDefault();
+        setPage("pos");
+        window.setTimeout(() => searchRef.current?.focus(), 30);
+      }
+      if (event.key === "Escape") {
+        setMobileCartOpen(false);
+        if (modal && modal !== "owner") setModal(null);
+        else if (modal === "owner") {
+          setModal(null);
+          setOwnerAction(null);
+        }
+      }
+      if (event.key === "Enter" && page === "pos" && !modal && !(event.target instanceof HTMLInputElement)) {
+        event.preventDefault();
+        if (cartQuantity > 0) setModal("checkout");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [modal, page, cartQuantity]);
 
   async function guarded(action: () => Promise<void>, successMessage?: string) {
     setBusy(true);
