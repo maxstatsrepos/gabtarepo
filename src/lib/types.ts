@@ -15,6 +15,7 @@ export interface Settings extends BaseRecord {
   business_name: string;
   owner_pin_hash: string;
   last_backup_at: number | null;
+  seeded: boolean;
 }
 
 export interface Product extends BaseRecord {
