@@ -1,6 +1,8 @@
 import { CapacitorSQLite, SQLiteConnection, type SQLiteDBConnection, type capSQLiteChanges } from "@capacitor-community/sqlite";
 import { validateBackupFile } from "./backupValidation";
+import { CAPACITOR_DB_NAME, DEFAULT_PIN, SEED_PRODUCTS } from "./constants";
 import { assertCupInteger, assertPositiveQuantity, calculatePayments, sellingPriceCUP, summarizeShift } from "./money";
+import { parsePayment, parseProductDraft, parseSaleLines } from "./parsers";
 import { SQLITE_MIGRATIONS } from "./sqliteSchema";
 import { hashPin, verifyPin } from "./security";
 import type { IDatabaseRepository } from "./repository";
@@ -20,8 +22,6 @@ import type {
   ShiftSummary,
 } from "./types";
 
-const DATABASE_NAME = "lagabta";
-const DEFAULT_PIN = "2468";
 type SqlRow = Record<string, unknown>;
 type SqlValue = string | number | null;
 
@@ -81,6 +81,7 @@ function settingsFromRow(row: SqlRow): Settings {
     business_name: asText(row.business_name),
     owner_pin_hash: asText(row.owner_pin_hash),
     last_backup_at: asNullableNumber(row.last_backup_at),
+    seeded: asBoolean(row.seeded),
   };
 }
 
@@ -148,10 +149,10 @@ export class CapacitorSqliteRepository implements IDatabaseRepository {
   }
 
   private async initializeOnce(): Promise<void> {
-    const existing = await this.sqlite.isConnection(DATABASE_NAME, false);
+    const existing = await this.sqlite.isConnection(CAPACITOR_DB_NAME, false);
     this.connection = existing.result
-      ? await this.sqlite.retrieveConnection(DATABASE_NAME, false)
-      : await this.sqlite.createConnection(DATABASE_NAME, false, "no-encryption", 1, false);
+      ? await this.sqlite.retrieveConnection(CAPACITOR_DB_NAME, false)
+      : await this.sqlite.createConnection(CAPACITOR_DB_NAME, false, "no-encryption", 1, false);
     const isOpen = await this.connection.isDBOpen();
     if (!isOpen.result) await this.connection.open();
 
@@ -191,15 +192,21 @@ export class CapacitorSqliteRepository implements IDatabaseRepository {
       const now = Date.now();
       const settings: Settings = {
         ...baseFor(deviceId, now),
-        business_name: "La GaBta",
+        business_name: "L´GaVeta",
         owner_pin_hash: await hashPin(DEFAULT_PIN),
         last_backup_at: null,
+        seeded: false,
       };
       await this.insertSettings(settings, false);
     }
 
-    const productCount = await this.rows("SELECT COUNT(*) AS total FROM products WHERE deleted_at IS NULL");
-    if (asNumber(productCount[0]?.total) === 0) await this.seedProducts(deviceId);
+    const seededRows = await this.rows("SELECT seeded FROM settings WHERE deleted_at IS NULL LIMIT 1");
+    const alreadySeeded = asNumber(seededRows[0]?.seeded) === 1;
+    if (!alreadySeeded) {
+      const productCount = await this.rows("SELECT COUNT(*) AS total FROM products");
+      if (asNumber(productCount[0]?.total) === 0) await this.seedProducts(deviceId);
+      await this.run("UPDATE settings SET seeded = 1, updated_at = ? WHERE deleted_at IS NULL", [Date.now()], false);
+    }
   }
 
   private requireConnection(): SQLiteDBConnection {
@@ -238,20 +245,15 @@ export class CapacitorSqliteRepository implements IDatabaseRepository {
     return pending;
   }
 
-  private async getOwnerSettings(): Promise<Settings> {
-    const settings = await this.getSettings();
-    return settings;
-  }
-
   private async verifyOwner(pin: string): Promise<void> {
-    const settings = await this.getOwnerSettings();
+    const settings = await this.getSettings();
     if (!(await verifyPin(pin, settings.owner_pin_hash))) throw new Error("PIN incorrecto. No se realizaron cambios.");
   }
 
   private async insertSettings(settings: Settings, inTransaction: boolean): Promise<void> {
     await this.run(
-      "INSERT INTO settings (id, business_name, owner_pin_hash, device_id, last_backup_at, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      [settings.id, settings.business_name, settings.owner_pin_hash, settings.device_id, settings.last_backup_at, settings.created_at, settings.updated_at, settings.deleted_at],
+      "INSERT INTO settings (id, business_name, owner_pin_hash, device_id, last_backup_at, seeded, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [settings.id, settings.business_name, settings.owner_pin_hash, settings.device_id, settings.last_backup_at, settings.seeded ? 1 : 0, settings.created_at, settings.updated_at, settings.deleted_at],
       inTransaction,
     );
   }
@@ -297,21 +299,11 @@ export class CapacitorSqliteRepository implements IDatabaseRepository {
   }
 
   private async seedProducts(deviceId: string): Promise<void> {
-    const products: Array<Pick<Product, "sku" | "name" | "category" | "cost_cup" | "margin_percent" | "stock" | "min_stock">> = [
-      { sku: "850001", name: "Agua natural 1.5 L", category: "Bebidas", cost_cup: 90, margin_percent: 45, stock: 26, min_stock: 8 },
-      { sku: "850002", name: "Refresco cola 500 ml", category: "Bebidas", cost_cup: 180, margin_percent: 40, stock: 18, min_stock: 6 },
-      { sku: "850003", name: "Cafe molido 250 g", category: "Despensa", cost_cup: 520, margin_percent: 35, stock: 12, min_stock: 4 },
-      { sku: "850004", name: "Arroz selecto 1 kg", category: "Despensa", cost_cup: 340, margin_percent: 28, stock: 22, min_stock: 8 },
-      { sku: "850005", name: "Jabon de baño", category: "Higiene", cost_cup: 230, margin_percent: 38, stock: 15, min_stock: 5 },
-      { sku: "850006", name: "Detergente 500 g", category: "Hogar", cost_cup: 460, margin_percent: 32, stock: 3, min_stock: 5 },
-      { sku: "850007", name: "Galletas de soda", category: "Despensa", cost_cup: 125, margin_percent: 40, stock: 31, min_stock: 10 },
-      { sku: "850008", name: "Leche en polvo 400 g", category: "Despensa", cost_cup: 890, margin_percent: 25, stock: 6, min_stock: 6 },
-    ];
     const connection = this.requireConnection();
     await connection.beginTransaction();
     try {
       const now = Date.now();
-      for (const seed of products) {
+      for (const seed of SEED_PRODUCTS) {
         const product: Product = {
           ...baseFor(deviceId, now),
           ...seed,
@@ -357,7 +349,8 @@ export class CapacitorSqliteRepository implements IDatabaseRepository {
     return (await this.rows("SELECT * FROM products WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE")).map(productFromRow);
   }
 
-  async saveProduct(draft: ProductDraft, ownerPin: string): Promise<Product> {
+  async saveProduct(draftInput: ProductDraft, ownerPin: string): Promise<Product> {
+    const draft = parseProductDraft(draftInput);
     await this.verifyOwner(ownerPin);
     const name = draft.name.trim();
     const category = draft.category.trim();
@@ -488,7 +481,9 @@ export class CapacitorSqliteRepository implements IDatabaseRepository {
     });
   }
 
-  async createSale(lines: SaleLineInput[], payment: SalePaymentInput): Promise<SaleDetails> {
+  async createSale(linesInput: SaleLineInput[], paymentInput: SalePaymentInput): Promise<SaleDetails> {
+    const lines = parseSaleLines(linesInput);
+    const payment = parsePayment(paymentInput);
     if (lines.length === 0) throw new Error("Agrega al menos un producto antes de cobrar.");
     const quantities = new Map<string, number>();
     lines.forEach((line) => {
@@ -606,6 +601,7 @@ export class CapacitorSqliteRepository implements IDatabaseRepository {
     const currentSettings = await this.getSettings();
     data.device_id = currentSettings.device_id;
     data.settings.device_id = currentSettings.device_id;
+    data.settings.seeded = true;
     await this.atomic(async () => {
       await this.run("DELETE FROM sale_payments", [], true);
       await this.run("DELETE FROM sale_items", [], true);
