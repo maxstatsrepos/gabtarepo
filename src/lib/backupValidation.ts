@@ -4,6 +4,9 @@ import type { BackupFile, DatabaseSnapshot } from "./types";
 
 type UnknownRecord = Record<string, unknown>;
 
+const MIN_PIN_ITERATIONS = 50_000;
+const MAX_PIN_ITERATIONS = 2_000_000;
+
 function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -37,6 +40,15 @@ function requireBaseRecord(record: UnknownRecord, label: string): void {
   requireTimestamp(record.created_at, `${label}.created_at`);
   requireTimestamp(record.updated_at, `${label}.updated_at`);
   requireTimestamp(record.deleted_at, `${label}.deleted_at`, true);
+
+  const createdAt = record.created_at as number;
+  const updatedAt = record.updated_at as number;
+  if (updatedAt < createdAt) {
+    throw new Error(`El respaldo tiene fechas incoherentes: ${label}.updated_at < created_at.`);
+  }
+  if (record.deleted_at !== null && (record.deleted_at as number) < createdAt) {
+    throw new Error(`El respaldo tiene fechas incoherentes: ${label}.deleted_at < created_at.`);
+  }
 }
 
 export function validateBackupSnapshot(snapshot: DatabaseSnapshot): void {
@@ -44,10 +56,20 @@ export function validateBackupSnapshot(snapshot: DatabaseSnapshot): void {
   if (!isUuidV4(snapshot.device_id)) throw new Error("El respaldo contiene un UUID de dispositivo invalido.");
   if (!isRecord(snapshot.settings)) throw new Error("El respaldo no contiene configuracion valida.");
   requireBaseRecord(snapshot.settings, "settings");
+  if (typeof snapshot.settings.id !== "string") {
+    throw new Error("El respaldo no contiene un identificador de configuracion valido.");
+  }
+  if (typeof (snapshot.settings as unknown as UnknownRecord).seeded !== "boolean") {
+    (snapshot.settings as unknown as UnknownRecord).seeded = true;
+  }
   requireText(snapshot.settings.business_name, "settings.business_name");
   requireText(snapshot.settings.owner_pin_hash, "settings.owner_pin_hash");
   const pinHashParts = snapshot.settings.owner_pin_hash.split("$");
-  if (pinHashParts.length !== 4 || pinHashParts[0] !== "pbkdf2" || pinHashParts[1] !== "100000" || !pinHashParts[2] || !pinHashParts[3]) {
+  if (pinHashParts.length !== 4 || pinHashParts[0] !== "pbkdf2" || !pinHashParts[2] || !pinHashParts[3]) {
+    throw new Error("El respaldo no contiene una proteccion de PIN compatible.");
+  }
+  const pinIterations = Number(pinHashParts[1]);
+  if (!Number.isSafeInteger(pinIterations) || pinIterations < MIN_PIN_ITERATIONS || pinIterations > MAX_PIN_ITERATIONS) {
     throw new Error("El respaldo no contiene una proteccion de PIN compatible.");
   }
   requireTimestamp(snapshot.settings.last_backup_at, "settings.last_backup_at", true);
@@ -77,7 +99,7 @@ export function validateBackupSnapshot(snapshot: DatabaseSnapshot): void {
     requireText(product.category, `products[${index}].category`);
     if (product.sku !== null && typeof product.sku !== "string") throw new Error("El respaldo tiene un codigo SKU invalido.");
     if (typeof product.sku === "string" && product.sku.trim() && product.deleted_at === null) {
-      const sku = product.sku.trim().toLocaleLowerCase();
+      const sku = product.sku.trim().toLowerCase();
       if (activeSkus.has(sku)) throw new Error("El respaldo repite un codigo de barras activo.");
       activeSkus.add(sku);
     }
@@ -96,6 +118,9 @@ export function validateBackupSnapshot(snapshot: DatabaseSnapshot): void {
     shiftIds.add(String(shift.id));
     requireTimestamp(shift.opened_at, `shifts[${index}].opened_at`);
     requireTimestamp(shift.closed_at, `shifts[${index}].closed_at`, true);
+    if (shift.closed_at !== null && (shift.closed_at as number) < (shift.opened_at as number)) {
+      throw new Error("El respaldo contiene un turno cerrado antes de abrirse.");
+    }
     requireCup(shift.opening_cup_cash, "El fondo inicial del respaldo");
     requireCup(shift.expected_cup_cash, "El efectivo esperado del respaldo");
     requireCup(shift.expected_transfer, "La transferencia esperada del respaldo");
@@ -162,7 +187,7 @@ export function validateBackupSnapshot(snapshot: DatabaseSnapshot): void {
 }
 
 export function validateBackupFile(value: unknown): BackupFile {
-  if (!isBackupFile(value)) throw new Error("El archivo no es un respaldo valido de La GaBta.");
+  if (!isBackupFile(value)) throw new Error("El archivo no es un respaldo valido de L´GaVeta.");
   if (!Number.isSafeInteger(value.exported_at) || value.exported_at < 0) throw new Error("El respaldo contiene una fecha de exportacion invalida.");
   validateBackupSnapshot(value.data);
   return value;
