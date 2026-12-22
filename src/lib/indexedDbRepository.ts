@@ -1,5 +1,6 @@
-import { calculatePayments, assertCupInteger, assertPositiveQuantity, sellingPriceCUP, summarizeShift } from "./money";
 import { validateBackupFile } from "./backupValidation";
+import { DEFAULT_PIN, INDEXEDDB_DATABASE_NAME, SEED_PRODUCTS } from "./constants";
+import { calculatePayments, assertCupInteger, assertPositiveQuantity, sellingPriceCUP, summarizeShift } from "./money";
 import { hashPin, verifyPin } from "./security";
 import type { IDatabaseRepository } from "./repository";
 import type {
@@ -18,9 +19,7 @@ import type {
   ShiftSummary,
 } from "./types";
 
-const DATABASE_NAME = "lagabta-local";
 const SNAPSHOT_KEY = "main";
-const DEMO_PIN = "2468";
 
 function makeId(): string {
   return crypto.randomUUID();
@@ -36,7 +35,7 @@ function clone<T>(value: T): T {
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE_NAME, 1);
+    const request = indexedDB.open(INDEXEDDB_DATABASE_NAME, 1);
     request.onupgradeneeded = () => {
       const database = request.result;
       if (!database.objectStoreNames.contains("snapshot")) database.createObjectStore("snapshot");
@@ -44,33 +43,29 @@ function openDatabase(): Promise<IDBDatabase> {
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(new Error("No se pudo abrir el almacenamiento local."));
-    request.onblocked = () => reject(new Error("Cierra otras ventanas de La GaBta para actualizar el almacenamiento."));
+    request.onblocked = () => reject(new Error("Cierra otras ventanas de L´GaVeta para actualizar el almacenamiento."));
   });
 }
 
 function createSeed(deviceId: string, pinHash: string): DatabaseSnapshot {
   const now = Date.now();
-  const products: Array<Omit<Product, "id" | "created_at" | "updated_at" | "deleted_at" | "device_id">> = [
-    { sku: "850001", name: "Agua natural 1.5 L", category: "Bebidas", cost_cup: 90, margin_percent: 45, manual_price_cup: null, stock: 26, min_stock: 8, active: true },
-    { sku: "850002", name: "Refresco cola 500 ml", category: "Bebidas", cost_cup: 180, margin_percent: 40, manual_price_cup: null, stock: 18, min_stock: 6, active: true },
-    { sku: "850003", name: "Cafe molido 250 g", category: "Despensa", cost_cup: 520, margin_percent: 35, manual_price_cup: null, stock: 12, min_stock: 4, active: true },
-    { sku: "850004", name: "Arroz selecto 1 kg", category: "Despensa", cost_cup: 340, margin_percent: 28, manual_price_cup: null, stock: 22, min_stock: 8, active: true },
-    { sku: "850005", name: "Jabon de baño", category: "Higiene", cost_cup: 230, margin_percent: 38, manual_price_cup: null, stock: 15, min_stock: 5, active: true },
-    { sku: "850006", name: "Detergente 500 g", category: "Hogar", cost_cup: 460, margin_percent: 32, manual_price_cup: null, stock: 3, min_stock: 5, active: true },
-    { sku: "850007", name: "Galletas de soda", category: "Despensa", cost_cup: 125, margin_percent: 40, manual_price_cup: null, stock: 31, min_stock: 10, active: true },
-    { sku: "850008", name: "Leche en polvo 400 g", category: "Despensa", cost_cup: 890, margin_percent: 25, manual_price_cup: null, stock: 6, min_stock: 6, active: true },
-  ];
   const settings: Settings = {
     ...baseRecord(deviceId, now),
-    business_name: "La GaBta",
+    business_name: "L´GaVeta",
     owner_pin_hash: pinHash,
     last_backup_at: null,
+    seeded: true,
   };
   return {
     version: 1,
     device_id: deviceId,
     settings,
-    products: products.map((product) => ({ ...product, ...baseRecord(deviceId, now) })),
+    products: SEED_PRODUCTS.map((product) => ({
+      ...product,
+      ...baseRecord(deviceId, now),
+      manual_price_cup: null,
+      active: true,
+    })),
     shifts: [],
     sales: [],
     sale_items: [],
@@ -94,13 +89,14 @@ export class IndexedDbRepository implements IDatabaseRepository {
     let deviceId: string;
     if (!saved) {
       deviceId = makeId();
-      const initialSnapshot = createSeed(deviceId, await hashPin(DEMO_PIN));
+      const initialSnapshot = createSeed(deviceId, await hashPin(DEFAULT_PIN));
       await this.writeSnapshot(initialSnapshot);
     } else {
       deviceId = saved.device_id || makeId();
       saved.device_id = deviceId;
       saved.settings.device_id = deviceId;
       if (saved.settings.last_backup_at === undefined) saved.settings.last_backup_at = null;
+      if (typeof saved.settings.seeded !== "boolean") saved.settings.seeded = true;
       await this.writeSnapshot(saved);
     }
     const migration = await this.readMigration(1);
@@ -163,6 +159,7 @@ export class IndexedDbRepository implements IDatabaseRepository {
           const current = request.result as DatabaseSnapshot | undefined;
           if (!current) throw new Error("La base local no contiene una copia inicial.");
           const next = clone(current);
+          if (typeof next.settings.seeded !== "boolean") next.settings.seeded = true;
           result = mutate(next);
           store.put(next, SNAPSHOT_KEY);
         } catch (error) {
@@ -196,7 +193,9 @@ export class IndexedDbRepository implements IDatabaseRepository {
     await this.initialize();
     const snapshot = await this.readSnapshot();
     if (!snapshot) throw new Error("No se encontro la base de datos local.");
-    return clone(snapshot);
+    const copy = clone(snapshot);
+    if (typeof copy.settings.seeded !== "boolean") copy.settings.seeded = true;
+    return copy;
   }
 
   async getSettings(): Promise<Settings> {
@@ -245,7 +244,7 @@ export class IndexedDbRepository implements IDatabaseRepository {
     }
     const sku = draft.sku?.trim() || null;
     return this.update((snapshot) => {
-      const duplicateSku = sku && snapshot.products.some((product) => product.sku?.toLocaleLowerCase() === sku.toLocaleLowerCase() && product.id !== draft.id && !product.deleted_at);
+      const duplicateSku = sku && snapshot.products.some((product) => product.sku?.toLowerCase() === sku.toLowerCase() && product.id !== draft.id && !product.deleted_at);
       if (duplicateSku) throw new Error("Ese codigo ya esta asignado a otro producto.");
       const timestamp = Date.now();
       if (draft.id) {
@@ -480,6 +479,7 @@ export class IndexedDbRepository implements IDatabaseRepository {
     const currentSettings = await this.getSettings();
     data.device_id = currentSettings.device_id;
     data.settings.device_id = currentSettings.device_id;
+    data.settings.seeded = true;
     await this.writeSnapshot(data);
   }
 
@@ -503,7 +503,6 @@ export class IndexedDbRepository implements IDatabaseRepository {
       payments: snapshot.sale_payments.filter((payment) => payment.sale_id === sale.id && !payment.deleted_at),
     };
   }
-
 }
 
 export function createBrowserRepository(): IDatabaseRepository {
