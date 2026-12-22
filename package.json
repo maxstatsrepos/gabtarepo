@@ -24,6 +24,9 @@
     "android:open": "cap open android",
     "android:build": "npm run build && cap sync android && cap build android",
     "android:run": "npm run build && cap sync android && cap run android"
+    "release:check": "npm run typecheck && npm test && npm run build",
+    "version:bump": "npm version patch --no-git-tag-version",
+    "release:tag": "node scripts/release-tag.mjs"
   },
   "dependencies": {
     "@capacitor-community/sqlite": "^7.0.3",
