@@ -24,6 +24,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm rebuild better-sqlite3
       - run: npx tsc --noEmit
       - run: npm test --if-present
       - run: npm run build
@@ -91,14 +92,12 @@ jobs:
       - run: npx cap sync android
 
       - name: Decode keystore
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         run: |
           mkdir -p android/keystore
           echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > android/keystore/lgaveta-release.jks
           ls -la android/keystore/
 
       - name: Write keystore.properties
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         run: |
           cat > android/keystore.properties <<EOF
           storeFile=../keystore/lgaveta-release.jks
@@ -113,7 +112,6 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
         env:
-          # Fallback por si keystore.properties no se escribió
           ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/keystore/lgaveta-release.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
