@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">L´GaVeta</string>
+    <string name="title_activity_main">L´GaVeta</string>
+    <string name="package_name">cu.lgaveta.pos</string>
+    <string name="custom_url_scheme">cu.lgaveta.pos</string>
+</resources>
