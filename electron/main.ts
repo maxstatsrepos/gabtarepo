@@ -1,13 +1,13 @@
 import { app, BrowserWindow, dialog, ipcMain, session } from "electron";
 import Database from "better-sqlite3";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ElectronDatabase } from "./database";
 
 declare const __dirname: string;
 
 const BRAND_NAME = "L´GaVeta";
-const USER_DATA_FOLDER = "La GaBta"; // NO cambiar: compatibilidad con DBs existentes
+const USER_DATA_FOLDER = "La GaBta";
 
 let mainWindow: BrowserWindow | null = null;
 let localDatabase: ElectronDatabase | null = null;
@@ -29,16 +29,13 @@ function logError(scope: string, error: unknown): void {
 }
 
 function resolveWindowIcon(): string | undefined {
-  // En producción empaquetada, build/icon.ico está dentro del asar.
-  // En dev, __dirname es dist-electron/, así que subimos a la raíz del proyecto.
   const candidates = [
     join(__dirname, "..", "build", "icon.ico"),
     join(process.resourcesPath ?? "", "build", "icon.ico"),
   ];
   for (const candidate of candidates) {
     try {
-      // require("node:fs").existsSync sin importar arriba para no inflar el bundle
-      if (require("node:fs").existsSync(candidate)) return candidate;
+      if (existsSync(candidate)) return candidate;
     } catch {
       // ignore
     }
@@ -99,13 +96,12 @@ async function createMainWindow(): Promise<void> {
   if (devUrl) {
     await mainWindow.loadURL(devUrl);
   } else {
-    // CSP estricta solo en producción (no interfiere con Vite dev server)
     session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
       callback({
         responseHeaders: {
           ...details.responseHeaders,
           "Content-Security-Policy": [
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self';",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self';",
           ],
         },
       });
@@ -115,7 +111,6 @@ async function createMainWindow(): Promise<void> {
 }
 
 async function startApplication(): Promise<void> {
-  // Fijar userData ANTES de whenReady para que Electron no cree la carpeta default primero.
   const stableUserData = join(app.getPath("appData"), USER_DATA_FOLDER);
   app.setPath("userData", stableUserData);
 
@@ -135,7 +130,6 @@ async function startApplication(): Promise<void> {
   });
 }
 
-// --- Single instance lock (crítico para POS con better-sqlite3) ---
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
