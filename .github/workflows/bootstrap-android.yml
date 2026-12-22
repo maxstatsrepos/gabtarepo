@@ -1,0 +1,40 @@
+name: Bootstrap Android project
+
+on:
+  workflow_dispatch:
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Accept Android licenses and install SDK
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap add android
+      - run: npx cap sync android
+
+      - name: Package android folder
+        run: |
+          # Excluir builds, keystore y basura local
+          rm -rf android/.gradle android/build android/app/build android/local.properties android/keystore android/keystore.properties
+          zip -r android-project.zip android -x "*.jks" "*.keystore"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-project
+          path: android-project.zip
+          if-no-files-found: error
