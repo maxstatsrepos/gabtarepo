@@ -1,7 +1,9 @@
 import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { validateBackupFile } from "../src/lib/backupValidation";
+import { DEFAULT_PIN, SEED_PRODUCTS } from "../src/lib/constants";
 import { assertCupInteger, assertPositiveQuantity, calculatePayments, sellingPriceCUP, summarizeShift } from "../src/lib/money";
+import { parsePayment, parseProductDraft, parseSaleLines, requireInteger, requireObject, requireString } from "../src/lib/parsers";
 import { SQLITE_MIGRATIONS } from "../src/lib/sqliteSchema";
 import { hashPin, verifyPin } from "../src/lib/security";
 import type {
@@ -84,6 +86,7 @@ function readSettings(row: SqlRow): Settings {
     business_name: text(row.business_name),
     owner_pin_hash: text(row.owner_pin_hash),
     last_backup_at: nullableNumeric(row.last_backup_at),
+    seeded: booleanValue(row.seeded),
   };
 }
 
@@ -134,82 +137,6 @@ function readPayment(row: SqlRow): SalePayment {
   };
 }
 
-function requireObject(payload: unknown): Record<string, unknown> {
-  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) throw new Error("La solicitud recibida no es valida.");
-  return payload as Record<string, unknown>;
-}
-
-function requireString(record: Record<string, unknown>, key: string): string {
-  const value = record[key];
-  if (typeof value !== "string") throw new Error(`El campo ${key} no es valido.`);
-  return value;
-}
-
-function requireInteger(record: Record<string, unknown>, key: string): number {
-  const value = record[key];
-  if (typeof value !== "number" || !Number.isSafeInteger(value)) throw new Error(`El campo ${key} debe ser un entero valido.`);
-  return value;
-}
-
-function parseProductDraft(value: unknown): ProductDraft {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("Los datos del producto no son validos.");
-  const draft = value as Record<string, unknown>;
-  const manualPrice = draft.manual_price_cup;
-  const sku = draft.sku;
-  const idValue = draft.id;
-  const name = draft.name;
-  const category = draft.category;
-  const cost = draft.cost_cup;
-  const stock = draft.stock;
-  const minimumStock = draft.min_stock;
-  if (manualPrice !== null && (typeof manualPrice !== "number" || !Number.isSafeInteger(manualPrice))) throw new Error("El precio manual debe ser un entero de CUP.");
-  if (sku !== null && typeof sku !== "string") throw new Error("El codigo del producto no es valido.");
-  if (idValue !== undefined && typeof idValue !== "string") throw new Error("El identificador del producto no es valido.");
-  if (typeof name !== "string" || typeof category !== "string") throw new Error("El nombre o categoria del producto no son validos.");
-  if (typeof cost !== "number" || !Number.isSafeInteger(cost)) throw new Error("El costo debe ser un entero de CUP.");
-  if (typeof stock !== "number" || !Number.isSafeInteger(stock)) throw new Error("La existencia debe ser un entero.");
-  if (typeof minimumStock !== "number" || !Number.isSafeInteger(minimumStock)) throw new Error("El minimo de stock debe ser un entero.");
-  if (typeof draft.margin_percent !== "number" || !Number.isSafeInteger(draft.margin_percent)) throw new Error("El margen debe ser un porcentaje entero.");
-  if (typeof draft.active !== "boolean") throw new Error("El estado del producto no es valido.");
-  return {
-    id: idValue as string | undefined,
-    sku: sku as string | null,
-    name,
-    category,
-    cost_cup: cost,
-    margin_percent: draft.margin_percent,
-    manual_price_cup: manualPrice as number | null,
-    stock,
-    min_stock: minimumStock,
-    active: draft.active,
-  };
-}
-
-function parseSaleLines(value: unknown): SaleLineInput[] {
-  if (!Array.isArray(value)) throw new Error("La lista de productos no es valida.");
-  return value.map((entry) => {
-    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) throw new Error("Hay un articulo invalido en la venta.");
-    const line = entry as Record<string, unknown>;
-    if (typeof line.product_id !== "string" || typeof line.quantity !== "number" || !Number.isSafeInteger(line.quantity)) {
-      throw new Error("Cada articulo debe tener producto y cantidad entera.");
-    }
-    return { product_id: line.product_id, quantity: line.quantity };
-  });
-}
-
-function parsePayment(value: unknown): SalePaymentInput {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("Los datos de pago no son validos.");
-  const payment = value as Record<string, unknown>;
-  if (typeof payment.cash_received_cup !== "number" || !Number.isSafeInteger(payment.cash_received_cup)) throw new Error("El efectivo recibido debe ser un entero de CUP.");
-  if (typeof payment.transfer_amount_cup !== "number" || !Number.isSafeInteger(payment.transfer_amount_cup)) throw new Error("La transferencia debe ser un entero de CUP.");
-  if (typeof payment.transaction_number !== "string") throw new Error("El numero de transaccion no es valido.");
-  return {
-    cash_received_cup: payment.cash_received_cup,
-    transfer_amount_cup: payment.transfer_amount_cup,
-    transaction_number: payment.transaction_number,
-  };
-}
-
 export class ElectronDatabase {
   constructor(private readonly database: SqliteDatabase) {}
 
@@ -252,14 +179,23 @@ export class ElectronDatabase {
     if (!settingRow) {
       const settings: Settings = {
         ...base(deviceId),
-        business_name: "La GaBta",
-        owner_pin_hash: await hashPin("2468"),
+        business_name: "L´GaVeta",
+        owner_pin_hash: await hashPin(DEFAULT_PIN),
         last_backup_at: null,
+        seeded: false,
       };
       this.insertSettings(settings);
     }
-    const count = this.getRow("SELECT COUNT(*) AS total FROM products WHERE deleted_at IS NULL");
-    if (numeric(count?.total) === 0) this.seedProducts(deviceId);
+
+    const seededRow = this.getRow("SELECT seeded FROM settings WHERE deleted_at IS NULL LIMIT 1");
+    const alreadySeeded = numeric(seededRow?.seeded) === 1;
+    if (!alreadySeeded) {
+      const count = this.getRow("SELECT COUNT(*) AS total FROM products");
+      if (numeric(count?.total) === 0) {
+        this.seedProducts(deviceId);
+      }
+      this.run("UPDATE settings SET seeded = 1, updated_at = ? WHERE deleted_at IS NULL", [Date.now()]);
+    }
   }
 
   private transaction<T>(operation: () => T): T {
@@ -294,8 +230,8 @@ export class ElectronDatabase {
 
   private insertSettings(settings: Settings): void {
     this.run(
-      "INSERT INTO settings (id, business_name, owner_pin_hash, device_id, last_backup_at, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      [settings.id, settings.business_name, settings.owner_pin_hash, settings.device_id, settings.last_backup_at, settings.created_at, settings.updated_at, settings.deleted_at],
+      "INSERT INTO settings (id, business_name, owner_pin_hash, device_id, last_backup_at, seeded, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [settings.id, settings.business_name, settings.owner_pin_hash, settings.device_id, settings.last_backup_at, settings.seeded ? 1 : 0, settings.created_at, settings.updated_at, settings.deleted_at],
     );
   }
 
@@ -335,19 +271,9 @@ export class ElectronDatabase {
   }
 
   private seedProducts(deviceId: string): void {
-    const seeds: Array<Pick<Product, "sku" | "name" | "category" | "cost_cup" | "margin_percent" | "stock" | "min_stock">> = [
-      { sku: "850001", name: "Agua natural 1.5 L", category: "Bebidas", cost_cup: 90, margin_percent: 45, stock: 26, min_stock: 8 },
-      { sku: "850002", name: "Refresco cola 500 ml", category: "Bebidas", cost_cup: 180, margin_percent: 40, stock: 18, min_stock: 6 },
-      { sku: "850003", name: "Cafe molido 250 g", category: "Despensa", cost_cup: 520, margin_percent: 35, stock: 12, min_stock: 4 },
-      { sku: "850004", name: "Arroz selecto 1 kg", category: "Despensa", cost_cup: 340, margin_percent: 28, stock: 22, min_stock: 8 },
-      { sku: "850005", name: "Jabon de baño", category: "Higiene", cost_cup: 230, margin_percent: 38, stock: 15, min_stock: 5 },
-      { sku: "850006", name: "Detergente 500 g", category: "Hogar", cost_cup: 460, margin_percent: 32, stock: 3, min_stock: 5 },
-      { sku: "850007", name: "Galletas de soda", category: "Despensa", cost_cup: 125, margin_percent: 40, stock: 31, min_stock: 10 },
-      { sku: "850008", name: "Leche en polvo 400 g", category: "Despensa", cost_cup: 890, margin_percent: 25, stock: 6, min_stock: 6 },
-    ];
     this.transaction(() => {
       const timestamp = Date.now();
-      seeds.forEach((seed) => this.insertProduct({
+      SEED_PRODUCTS.forEach((seed) => this.insertProduct({
         ...base(deviceId, timestamp),
         ...seed,
         manual_price_cup: null,
@@ -605,6 +531,7 @@ export class ElectronDatabase {
     const snapshot = structuredClone(validated.data);
     snapshot.device_id = this.getSettingsSync().device_id;
     snapshot.settings.device_id = snapshot.device_id;
+    snapshot.settings.seeded = true;
     this.transaction(() => {
       this.run("DELETE FROM sale_payments");
       this.run("DELETE FROM sale_items");
