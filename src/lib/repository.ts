@@ -33,20 +33,4 @@ export interface IDatabaseRepository {
   markBackupComplete(): Promise<void>;
 }
 
-export function isBackupFile(value: unknown): value is BackupFile {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<BackupFile>;
-  const data = candidate.data as Partial<DatabaseSnapshot> | undefined;
-  return candidate.application === "lagabta"
-    && candidate.schema_version === 1
-    && typeof candidate.exported_at === "number"
-    && !!data
-    && data.version === 1
-    && typeof data.device_id === "string"
-    && !!data.settings
-    && Array.isArray(data.products)
-    && Array.isArray(data.shifts)
-    && Array.isArray(data.sales)
-    && Array.isArray(data.sale_items)
-    && Array.isArray(data.sale_payments);
-}
+export function isBackupFile(value: unknown
