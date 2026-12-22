@@ -3,11 +3,16 @@ name: Bootstrap Android project
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   bootstrap:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -24,17 +29,27 @@ jobs:
 
       - run: npm ci
       - run: npm run build
+
+      - name: Remove existing android folder
+        run: rm -rf android
+
       - run: npx cap add android
       - run: npx cap sync android
 
-      - name: Package android folder
+      - name: Clean build artifacts and secrets
         run: |
-          # Excluir builds, keystore y basura local
           rm -rf android/.gradle android/build android/app/build android/local.properties android/keystore android/keystore.properties
-          zip -r android-project.zip android -x "*.jks" "*.keystore"
+          find android -name "*.jks" -delete
+          find android -name "*.keystore" -delete
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android-project
-          path: android-project.zip
-          if-no-files-found: error
+      - name: Commit android folder
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A android
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "chore: regenerate android native project (bootstrap)"
+            git push
+          fi
