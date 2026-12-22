@@ -15,6 +15,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm rebuild better-sqlite3
       - run: npx tsc --noEmit
       - run: npm test --if-present
       - run: npm run build
@@ -36,7 +37,6 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm run electron:package
         env:
-          # electron-builder no publica; publish: null ya está en yml
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - uses: actions/upload-artifact@v4
         with:
