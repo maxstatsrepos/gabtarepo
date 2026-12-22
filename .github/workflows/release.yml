@@ -1,0 +1,198 @@
+name: Release LGaVeta
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versión a publicar (ej. 1.0.1)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm test --if-present
+      - run: npm run build
+
+  windows:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run electron:package
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Compute checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-checksums | Out-Null
+          Get-ChildItem release/*.exe | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)" | Out-File -Append -Encoding ascii "release-checksums/SHA256SUMS-windows.txt"
+          }
+          Get-Content release-checksums/SHA256SUMS-windows.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            release/*.exe
+            release-checksums/SHA256SUMS-windows.txt
+          if-no-files-found: error
+
+  android:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Accept Android licenses and install SDK packages
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync android
+
+      - name: Decode keystore
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          mkdir -p android/keystore
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > android/keystore/lgaveta-release.jks
+          ls -la android/keystore/
+
+      - name: Write keystore.properties
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          cat > android/keystore.properties <<EOF
+          storeFile=../keystore/lgaveta-release.jks
+          storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}
+          keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
+          EOF
+
+      - name: Build release APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+        env:
+          # Fallback por si keystore.properties no se escribió
+          ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/keystore/lgaveta-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+      - name: Copy and rename APK
+        run: |
+          mkdir -p release-android
+          APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$APK" ]; then echo "No APK found"; exit 1; fi
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ -z "$VERSION" ] || [ "$VERSION" = "$GITHUB_REF_NAME" ]; then VERSION="dev"; fi
+          cp "$APK" "release-android/LGaVeta-${VERSION}-android-release.apk"
+          ls -la release-android/
+
+      - name: Compute checksums
+        run: |
+          cd release-android
+          sha256sum *.apk > SHA256SUMS-android.txt
+          cat SHA256SUMS-android.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: |
+            release-android/*.apk
+            release-android/SHA256SUMS-android.txt
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: artifacts/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-android
+          path: artifacts/android
+
+      - name: Determine version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version }}" ]; then
+            echo "version=${{ inputs.version }}" >> $GITHUB_OUTPUT
+            echo "tag=v${{ inputs.version }}" >> $GITHUB_OUTPUT
+          else
+            TAG="${GITHUB_REF_NAME}"
+            echo "version=${TAG#v}" >> $GITHUB_OUTPUT
+            echo "tag=${TAG}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: List artifacts
+        run: find artifacts -type f -exec ls -la {} \;
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: "L´GaVeta ${{ steps.version.outputs.version }}"
+          body: |
+            ## L´GaVeta ${{ steps.version.outputs.version }}
+
+            POS local-first para mipymes cubanas. Opera en CUP, con o sin internet.
+
+            ### Descargas
+
+            - **Windows**: `LGaVeta-${{ steps.version.outputs.version }}-win-x64.exe` (instalador NSIS)
+            - **Android**: `LGaVeta-${{ steps.version.outputs.version }}-android-release.apk` (sideload, firmado)
+
+            ### Instalación offline
+
+            - **Windows**: ejecuta el `.exe`. No requiere internet. Los datos se guardan en `%APPDATA%\La GaBta\lagabta.db`.
+            - **Android**: copia el `.apk` al dispositivo (USB, Bluetooth, etc.) y ábrelo. Activa "Instalar apps desconocidas" si te lo pide. No requiere internet.
+
+            ### Verificar integridad
+
+            ```bash
+            sha256sum -c SHA256SUMS-windows.txt   # Windows (o certutil -hashfile)
+            sha256sum -c SHA256SUMS-android.txt   # Android/Linux
