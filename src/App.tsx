@@ -43,6 +43,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import iconUrl from "./assets/icon.ico";
+import { BRAND_NAME } from "./lib/constants";
+import { dateLabel, timeLabel } from "./lib/format";
 import { formatCUP, formatNumber, sellingPriceCUP } from "./lib/money";
 import { createRepository } from "./lib/runtime";
 import { verifyPin } from "./lib/security";
@@ -60,7 +62,7 @@ type Page = "pos" | "inventory" | "shifts" | "history" | "backups";
 type Notice = { type: "success" | "error" | "info"; message: string };
 type ModalName = "owner" | "product" | "open-shift" | "close-shift" | "checkout" | "stock" | "business" | "pin" | "void" | "sale" | "restore" | null;
 
-const BRAND_NAME = "L´GaVeta";
+const OWNER_SESSION_MS = 5 * 60 * 1000;
 
 const pageDetails: Record<Page, { label: string; title: string; icon: LucideIcon }> = {
   pos: { label: "Caja rapida", title: "Caja rapida", icon: ShoppingCart },
@@ -89,12 +91,10 @@ function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]?.toUpperCase() ?? "").join("") || "LG";
 }
 
-function timeLabel(timestamp: number): string {
-  return new Intl.DateTimeFormat("es-CU", { hour: "2-digit", minute: "2-digit" }).format(timestamp);
-}
-
-function dateLabel(timestamp: number): string {
-  return new Intl.DateTimeFormat("es-CU", { day: "2-digit", month: "short", year: "numeric" }).format(timestamp);
+function storageLabel(): string {
+  if (typeof window !== "undefined" && window.laGabta?.platform === "electron") return "SQLite local (better-sqlite3)";
+  if (typeof window !== "undefined" && window.laGabta?.platform === "capacitor") return "SQLite nativo (Android)";
+  return "IndexedDB local (navegador)";
 }
 
 function AppModal({
@@ -186,6 +186,7 @@ function App() {
   const repository = useMemo(() => createRepository(), []);
   const searchRef = useRef<HTMLInputElement>(null);
   const importRef = useRef<HTMLInputElement>(null);
+  const ownerPinRef = useRef<string>("");
   const [page, setPage] = useState<Page>("pos");
   const [products, setProducts] = useState<Product[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -198,8 +199,7 @@ function App() {
   const [categoryFilter, setCategoryFilter] = useState("Todas");
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [inventorySearch, setInventorySearch] = useState("");
-  const [role, setRole] = useState<UserRole>("CASHIER");
-  const [ownerPin, setOwnerPin] = useState("");
+  const [ownerSessionUntil, setOwnerSessionUntil] = useState<number>(0);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [modal, setModal] = useState<ModalName>(null);
   const [ownerAction, setOwnerAction] = useState<((pin: string) => void) | null>(null);
@@ -216,6 +216,8 @@ function App() {
   const [blindCount, setBlindCount] = useState(true);
   const [closeResult, setCloseResult] = useState<Shift | null>(null);
   const [businessNameDraft, setBusinessNameDraft] = useState("");
+
+  const role: UserRole = ownerSessionUntil > Date.now() ? "OWNER" : "CASHIER";
 
   const notify = useCallback((message: string, type: Notice["type"] = "info") => {
     setNotice({ message, type });
@@ -250,6 +252,30 @@ function App() {
   }, [repository, reload, notify]);
 
   useEffect(() => {
+    if (ownerSessionUntil <= Date.now()) return;
+    const remaining = ownerSessionUntil - Date.now();
+    const timer = window.setTimeout(() => {
+      ownerPinRef.current = "";
+      setOwnerSessionUntil(0);
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [ownerSessionUntil]);
+
+  useEffect(() => {
+    const clear = () => {
+      ownerPinRef.current = "";
+      setOwnerSessionUntil(0);
+    };
+    const onVisibility = () => { if (document.hidden) clear(); };
+    window.addEventListener("blur", clear);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("blur", clear);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "F2") {
         event.preventDefault();
@@ -271,23 +297,23 @@ function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  });
+  }, [modal, page, cartQuantity]);
 
   const activeProducts = useMemo(() => products.filter((product) => product.active && !product.deleted_at), [products]);
   const categories = useMemo(() => ["Todas", ...Array.from(new Set(activeProducts.map((product) => product.category))).sort()], [activeProducts]);
   const visiblePosProducts = useMemo(() => {
-    const term = search.trim().toLocaleLowerCase();
+    const term = search.trim().toLowerCase();
     return activeProducts.filter((product) => {
-      const matchesTerm = !term || product.name.toLocaleLowerCase().includes(term) || product.sku?.toLocaleLowerCase().includes(term);
+      const matchesTerm = !term || product.name.toLowerCase().includes(term) || product.sku?.toLowerCase().includes(term);
       const matchesCategory = categoryFilter === "Todas" || product.category === categoryFilter;
       const matchesStock = !lowStockOnly || product.stock <= product.min_stock;
       return matchesTerm && matchesCategory && matchesStock;
     });
   }, [activeProducts, search, categoryFilter, lowStockOnly]);
   const visibleInventory = useMemo(() => {
-    const term = inventorySearch.trim().toLocaleLowerCase();
+    const term = inventorySearch.trim().toLowerCase();
     return products.filter((product) => {
-      const matchesTerm = !term || product.name.toLocaleLowerCase().includes(term) || product.sku?.toLocaleLowerCase().includes(term);
+      const matchesTerm = !term || product.name.toLowerCase().includes(term) || product.sku?.toLowerCase().includes(term);
       return matchesTerm && (!lowStockOnly || product.stock <= product.min_stock);
     });
   }, [products, inventorySearch, lowStockOnly]);
@@ -315,10 +341,6 @@ function App() {
   }
 
   function askForOwner(action?: (pin: string) => void) {
-    if (role === "OWNER" && ownerPin) {
-      action?.(ownerPin);
-      return;
-    }
     setOwnerAction(() => action ?? null);
     setOwnerPinInput("");
     setOwnerPinError("");
@@ -334,8 +356,8 @@ function App() {
         setOwnerPinError("El PIN no coincide. Intentalo de nuevo.");
         return;
       }
-      setRole("OWNER");
-      setOwnerPin(ownerPinInput);
+      ownerPinRef.current = ownerPinInput;
+      setOwnerSessionUntil(Date.now() + OWNER_SESSION_MS);
       setModal(null);
       const action = ownerAction;
       setOwnerAction(null);
@@ -346,8 +368,8 @@ function App() {
   }
 
   function lockOwner() {
-    setRole("CASHIER");
-    setOwnerPin("");
+    ownerPinRef.current = "";
+    setOwnerSessionUntil(0);
     notify("Sesion de dueño bloqueada.", "info");
   }
 
@@ -385,9 +407,9 @@ function App() {
 
   function handleBarcodeEnter(event: React.KeyboardEvent<HTMLInputElement>) {
     if (event.key !== "Enter") return;
-    const code = search.trim().toLocaleLowerCase();
+    const code = search.trim().toLowerCase();
     if (!code) return;
-    const exact = activeProducts.find((product) => product.sku?.toLocaleLowerCase() === code);
+    const exact = activeProducts.find((product) => product.sku?.toLowerCase() === code);
     if (exact) {
       event.preventDefault();
       addToCart(exact);
@@ -424,9 +446,9 @@ function App() {
 
   async function saveProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!productDraft || !ownerPin) return;
+    if (!productDraft || !ownerPinRef.current) return;
     await guarded(async () => {
-      await repository.saveProduct(productDraft, ownerPin);
+      await repository.saveProduct(productDraft, ownerPinRef.current);
       await reload();
       setModal(null);
       notify(productDraft.id ? "Producto actualizado." : "Producto agregado al catalogo.", "success");
@@ -434,11 +456,11 @@ function App() {
   }
 
   async function deleteProduct(product: Product) {
-    if (!ownerPin) return;
+    if (!ownerPinRef.current) return;
     const confirmed = window.confirm(`¿Retirar "${product.name}" del catalogo? Las ventas anteriores se conservan.`);
     if (!confirmed) return;
     await guarded(async () => {
-      await repository.deleteProduct(product.id, ownerPin);
+      await repository.deleteProduct(product.id, ownerPinRef.current);
       await reload();
       setModal(null);
       notify("Producto retirado del catalogo.", "success");
@@ -505,12 +527,12 @@ function App() {
 
   async function adjustStock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!stockProduct || !ownerPin) return;
+    if (!stockProduct || !ownerPinRef.current) return;
     const formData = new FormData(event.currentTarget);
     const direction = String(formData.get("direction"));
     const amount = Number(formData.get("amount"));
     await guarded(async () => {
-      await repository.adjustStock(stockProduct.id, direction === "add" ? amount : -amount, ownerPin);
+      await repository.adjustStock(stockProduct.id, direction === "add" ? amount : -amount, ownerPinRef.current);
       await reload();
       setModal(null);
       notify("Existencias actualizadas.", "success");
@@ -519,9 +541,9 @@ function App() {
 
   async function updateBusinessName(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!ownerPin) return;
+    if (!ownerPinRef.current) return;
     await guarded(async () => {
-      await repository.setBusinessName(businessNameDraft, ownerPin);
+      await repository.setBusinessName(businessNameDraft, ownerPinRef.current);
       await reload();
       setModal(null);
       notify("Nombre del negocio actualizado.", "success");
@@ -530,7 +552,7 @@ function App() {
 
   async function updateOwnerPin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!ownerPin) return;
+    if (!ownerPinRef.current) return;
     const formData = new FormData(event.currentTarget);
     const nextPin = String(formData.get("newPin") ?? "");
     const confirmPin = String(formData.get("confirmPin") ?? "");
@@ -539,8 +561,8 @@ function App() {
       return;
     }
     await guarded(async () => {
-      await repository.setOwnerPin(ownerPin, nextPin);
-      setOwnerPin(nextPin);
+      await repository.setOwnerPin(ownerPinRef.current, nextPin);
+      ownerPinRef.current = nextPin;
       await reload();
       setModal(null);
       notify("PIN de dueño actualizado.", "success");
@@ -581,11 +603,11 @@ function App() {
   }
 
   async function restoreBackup() {
-    if (!ownerPin || restoreCandidate === null) return;
+    if (!ownerPinRef.current || restoreCandidate === null) return;
     const confirmed = window.confirm("La restauracion reemplazara los datos de este dispositivo. ¿Continuar?");
     if (!confirmed) return;
     await guarded(async () => {
-      await repository.importBackup(restoreCandidate, ownerPin);
+      await repository.importBackup(restoreCandidate, ownerPinRef.current);
       setCart({});
       setModal(null);
       setRestoreCandidate(null);
@@ -872,7 +894,7 @@ function App() {
               <div className="settings-lines">
                 <div className="settings-line"><span className="settings-line-icon"><Store size={18} /></span><span><strong>Nombre del negocio</strong><small>{settings?.business_name}</small></span><button className="text-action" onClick={() => askForOwner(() => { setBusinessNameDraft(settings?.business_name ?? ""); setModal("business"); })}>Editar <ChevronRight size={15} /></button></div>
                 <div className="settings-line"><span className="settings-line-icon"><KeyRound size={18} /></span><span><strong>PIN del dueño</strong><small>Protegido con derivacion PBKDF2 local</small></span><button className="text-action" onClick={() => askForOwner(() => setModal("pin"))}>Cambiar PIN <ChevronRight size={15} /></button></div>
-                <div className="settings-line"><span className="settings-line-icon"><BriefcaseBusiness size={18} /></span><span><strong>Almacenamiento</strong><small>IndexedDB persistente · dispositivo {settings?.device_id.slice(0, 8)}</small></span><span className="storage-local-tag"><i /> En este equipo</span></div>
+                <div className="settings-line"><span className="settings-line-icon"><BriefcaseBusiness size={18} /></span><span><strong>Almacenamiento</strong><small>{storageLabel()} · dispositivo {settings?.device_id.slice(0, 8)}</small></span><span className="storage-local-tag"><i /> En este equipo</span></div>
               </div>
               <div className="backup-footnote"><BadgeCheck size={16} /><span>Esta instalacion trabaja completamente sin internet. Los respaldos no se envian a ningun servidor.</span></div>
             </section>
