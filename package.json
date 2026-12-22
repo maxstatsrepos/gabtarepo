@@ -23,7 +23,7 @@
     "android:sync": "npm run build && cap sync android",
     "android:open": "cap open android",
     "android:build": "npm run build && cap sync android && cap build android",
-    "android:run": "npm run build && cap sync android && cap run android"
+    "android:run": "npm run build && cap sync android && cap run android",
     "release:check": "npm run typecheck && npm test && npm run build",
     "version:bump": "npm version patch --no-git-tag-version",
     "release:tag": "node scripts/release-tag.mjs"
