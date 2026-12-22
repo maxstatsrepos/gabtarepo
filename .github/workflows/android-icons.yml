@@ -1,0 +1,61 @@
+name: Generate Android icons
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  icons:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install ImageMagick
+        run: sudo apt-get update && sudo apt-get install -y imagemagick
+
+      - name: Generate mipmap icons
+        run: |
+          set -e
+          SRC="build/icon.ico"
+          if [ ! -f "$SRC" ]; then
+            echo "ERROR: $SRC no existe"
+            exit 1
+          fi
+
+          # Densidades Android (tamaño en px del ic_launcher)
+          declare -A SIZES=(
+            [mdpi]=48
+            [hdpi]=72
+            [xhdpi]=96
+            [xxhdpi]=144
+            [xxxhdpi]=192
+          )
+
+          for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            size=${SIZES[$density]}
+            dir="android/app/src/main/res/mipmap-${density}"
+            mkdir -p "$dir"
+            # ic_launcher.png (cuadrado)
+            convert "$SRC[0]" -resize "${size}x${size}" -background none -gravity center -extent "${size}x${size}" "$dir/ic_launcher.png"
+            # ic_launcher_round.png (redondo)
+            convert "$SRC[0]" -resize "${size}x${size}" -background none -gravity center -extent "${size}x${size}" \
+              \( +clone -alpha extract -draw "fill black polygon 0,0 0,${size} ${size},${size} ${size},0 fill white circle $((size/2)),$((size/2)) $((size/2)),0" \( +clone -flip \) -compose Multiply -composite \( +clone -flop \) -compose Multiply -composite \) \
+              -alpha off -compose CopyOpacity -composite "$dir/ic_launcher_round.png"
+            ls -la "$dir"
+          done
+
+      - name: Commit icons
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add android/app/src/main/res/mipmap-*
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "chore: generate android launcher icons from build/icon.ico"
+            git push origin HEAD:main
+          fi
