@@ -1,5 +1,5 @@
-appId: cu.lagaveta.pos
-productName: "L´GaVeta"
+appId: cu.lgaveta.pos
+productName: "L'GaVeta"
 directories:
   output: release
   buildResources: build
@@ -11,6 +11,7 @@ files:
   - build/icon.ico
   - "!node_modules/@capacitor/**"
   - "!node_modules/@capacitor-community/**"
+  - "!node_modules/jeep-sqlite/**"
   - "!**/*.map"
   - "!**/*.md"
   - "!**/test/**"
@@ -24,7 +25,7 @@ compression: maximum
 electronLanguages:
   - es
   - en-US
-artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+artifactName: LGaVeta-${version}-${os}-${arch}.${ext}
 
 win:
   icon: build/icon.ico
@@ -37,18 +38,20 @@ mac:
   target:
     - dmg
   category: public.app-category.business
+  icon: build/icon.ico
 
 linux:
   target:
     - AppImage
   category: Office
+  icon: build/icon.ico
 
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: "L´GaVeta"
+  shortcutName: "L'GaVeta"
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
   installerHeaderIcon: build/icon.ico
