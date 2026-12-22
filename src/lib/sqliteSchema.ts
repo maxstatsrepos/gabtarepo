@@ -98,4 +98,11 @@ export const SQLITE_MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_sale_payments_sale_id ON sale_payments(sale_id);
     `,
   },
+  {
+    version: 2,
+    sql: `
+      ALTER TABLE settings ADD COLUMN seeded INTEGER NOT NULL DEFAULT 0;
+      UPDATE settings SET seeded = 1 WHERE seeded = 0;
+    `,
+  },
 ];
