@@ -42,6 +42,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import iconUrl from "./assets/icon.ico";
 import { formatCUP, formatNumber, sellingPriceCUP } from "./lib/money";
 import { createRepository } from "./lib/runtime";
 import { verifyPin } from "./lib/security";
@@ -58,6 +59,8 @@ import type {
 type Page = "pos" | "inventory" | "shifts" | "history" | "backups";
 type Notice = { type: "success" | "error" | "info"; message: string };
 type ModalName = "owner" | "product" | "open-shift" | "close-shift" | "checkout" | "stock" | "business" | "pin" | "void" | "sale" | "restore" | null;
+
+const BRAND_NAME = "L´GaVeta";
 
 const pageDetails: Record<Page, { label: string; title: string; icon: LucideIcon }> = {
   pos: { label: "Caja rapida", title: "Caja rapida", icon: ShoppingCart },
@@ -551,7 +554,7 @@ function App() {
       const url = URL.createObjectURL(file);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `lagabta-respaldo-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.download = `lgaveta-respaldo-${new Date().toISOString().slice(0, 10)}.json`;
       anchor.click();
       URL.revokeObjectURL(url);
       await repository.markBackupComplete();
@@ -573,7 +576,7 @@ function App() {
       setRestoreCandidate(parsed);
       askForOwner(() => setModal("restore"));
     } catch {
-      notify("No se pudo leer el JSON. Comprueba que sea un respaldo de La GaBta.", "error");
+      notify("No se pudo leer el JSON. Comprueba que sea un respaldo de L´GaVeta.", "error");
     }
   }
 
@@ -632,15 +635,20 @@ function App() {
   const PageIcon = currentPage.icon;
 
   if (loading) {
-    return <div className="loading-screen"><div className="loading-mark">G</div><span>Abriendo caja local...</span></div>;
+    return (
+      <div className="loading-screen">
+        <img className="loading-logo" src={iconUrl} alt={BRAND_NAME} />
+        <span>Abriendo caja local...</span>
+      </div>
+    );
   }
 
   return (
     <div className="app-shell">
       <aside className="sidebar">
         <a className="brand" href="#inicio" onClick={(event) => { event.preventDefault(); setPage("pos"); }}>
-          <span className="brand-mark">G</span>
-          <span className="brand-copy"><strong>{settings?.business_name ?? "La GaBta"}</strong><small>CAJA LOCAL</small></span>
+          <img className="brand-logo" src={iconUrl} alt={BRAND_NAME} />
+          <span className="brand-copy"><strong>{settings?.business_name ?? BRAND_NAME}</strong><small>CAJA LOCAL</small></span>
         </a>
         <div className="store-switcher">
           <span className="store-avatar"><Store size={17} /></span>
@@ -664,7 +672,7 @@ function App() {
         <div className="sidebar-bottom">
           <div className="sidebar-offline"><span className="status-orb" /><span><strong>Listo para trabajar</strong><small>Los datos quedan aqui</small></span></div>
           <button className="account-row" onClick={() => role === "OWNER" ? lockOwner() : askForOwner()}>
-            <span className={`account-avatar${role === "OWNER" ? " account-avatar-owner" : ""}`}>{initials(settings?.business_name ?? "La GaBta")}</span>
+            <span className={`account-avatar${role === "OWNER" ? " account-avatar-owner" : ""}`}>{initials(settings?.business_name ?? BRAND_NAME)}</span>
             <span className="account-copy"><strong>{role === "OWNER" ? "Modo dueño" : "Modo cajero"}</strong><small>{role === "OWNER" ? "Acceso protegido" : "Acceso limitado"}</small></span>
             {role === "OWNER" ? <LogOut size={16} /> : <KeyRound size={16} />}
           </button>
@@ -673,7 +681,7 @@ function App() {
 
       <div className="workspace">
         <header className="topbar">
-          <div className="breadcrumb"><span>La GaBta</span><ChevronRight size={14} /><strong><PageIcon size={15} />{currentPage.label}</strong></div>
+          <div className="breadcrumb"><span>{BRAND_NAME}</span><ChevronRight size={14} /><strong><PageIcon size={15} />{currentPage.label}</strong></div>
           <div className="topbar-actions">
             <div className="local-chip"><span className="local-dot" /><span>Local</span><span className="local-divider" />Sin internet</div>
             {activeShift ? (
@@ -849,7 +857,7 @@ function App() {
                 </section>
                 <section className="backup-action-row">
                   <span className="backup-action-icon backup-import-icon"><Upload size={21} /></span>
-                  <div className="backup-action-copy"><strong>Restaurar desde un archivo</strong><p>Reemplaza los datos locales por una copia compatible de La GaBta.</p><small>Solo el dueño puede restaurar; primero se valida el contenido completo.</small></div>
+                  <div className="backup-action-copy"><strong>Restaurar desde un archivo</strong><p>Reemplaza los datos locales por una copia compatible de L´GaVeta.</p><small>Solo el dueño puede restaurar; primero se valida el contenido completo.</small></div>
                   <button className="button button-outline" onClick={() => importRef.current?.click()}><Upload size={16} /> Elegir archivo</button>
                   <input ref={importRef} className="visually-hidden" type="file" accept="application/json,.json" onChange={(event) => void onBackupSelected(event)} />
                 </section>
