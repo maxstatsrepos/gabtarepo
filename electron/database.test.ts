@@ -19,7 +19,7 @@ describe("SQLite local de escritorio", () => {
 
     const deviceSettings = await repository.settings();
     expect(deviceSettings.owner_pin_hash.startsWith("pbkdf2$")).toBe(true);
-    expect(database.prepare("SELECT version FROM schema_migrations").all()).toHaveLength(1);
+    expect(database.prepare("SELECT version FROM schema_migrations").all()).toHaveLength(2);
 
     const product = repository.products().find((item) => item.sku === "850001");
     expect(product).toBeDefined();
@@ -59,5 +59,23 @@ describe("SQLite local de escritorio", () => {
     const closed = repository.closeShift(shift.id, 581, 50, "Conteo verificado");
     expect(closed.status).toBe("CLOSED");
     expect(closed.expected_cup_cash).toBe(581);
+  });
+
+  it("no re-siembra productos demo tras borrar todo el catalogo", async () => {
+    database = new Database(":memory:");
+    repository = new ElectronDatabase(database);
+    await repository.initialize();
+
+    const initial = repository.products();
+    expect(initial.length).toBeGreaterThan(0);
+    for (const product of initial) {
+      await repository.removeProduct(product.id, "2468");
+    }
+    expect(repository.products()).toHaveLength(0);
+
+    // Simular reinicio: nueva instancia sobre la misma DB
+    const reopened = new ElectronDatabase(database);
+    await reopened.initialize();
+    expect(reopened.products()).toHaveLength(0);
   });
 });
