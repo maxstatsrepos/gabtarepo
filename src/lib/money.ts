@@ -1,5 +1,7 @@
 import type { PaymentBreakdown, SaleDetails, Shift, ShiftSummary } from "./types";
 
+const numberFormatter = new Intl.NumberFormat("es-CU", { maximumFractionDigits: 0 });
+
 export function assertCupInteger(value: number, label = "El monto"): number {
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new Error(`${label} debe ser un entero de CUP mayor o igual a cero.`);
@@ -98,9 +100,9 @@ export function summarizeShift(shift: Shift, sales: SaleDetails[]): ShiftSummary
 }
 
 export function formatCUP(value: number): string {
-  return `${new Intl.NumberFormat("es-CU", { maximumFractionDigits: 0 }).format(value)} CUP`;
+  return `${numberFormatter.format(value)} CUP`;
 }
 
 export function formatNumber(value: number): string {
-  return new Intl.NumberFormat("es-CU", { maximumFractionDigits: 0 }).format(value);
+  return numberFormatter.format(value);
 }
